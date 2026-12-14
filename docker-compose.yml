@@ -1,0 +1,73 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: fleetiq
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports: ["${DB_HOST_PORT:-5433}:5432"]
+    volumes:
+      - fleetiq_pg:/var/lib/postgresql/data
+      - ./infrastructure/postgres/001-create-app-role.sql:/docker-entrypoint-initdb.d/001-create-app-role.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-fleetiq}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-fleetiq123}
+    ports: ["9000:9000", "9001:9001"]
+    volumes: ["fleetiq_minio:/data"]
+  api:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://fleetiq:fleetiq@db:5432/fleetiq
+      REDIS_URL: redis://redis:6379/0
+      CELERY_ALWAYS_EAGER: "false"
+      S3_ENDPOINT: http://minio:9000
+      S3_BUCKET: fleetiq-uploads
+      S3_ACCESS_KEY: ${MINIO_ROOT_USER:-fleetiq}
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-fleetiq123}
+      JWT_SECRET: ${JWT_SECRET:-local-development-change-this-secret}
+      UPLOAD_DIR: /app/var/uploads
+      CORS_ORIGINS: http://localhost:8080
+    ports: ["8000:8000"]
+    volumes: ["fleetiq_uploads:/app/var/uploads"]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+  worker:
+    build: ./backend
+    command: celery -A app.worker.celery_app worker -Q ingestion,ocr --loglevel=info
+    environment:
+      DATABASE_URL: postgresql+psycopg://fleetiq:fleetiq@db:5432/fleetiq
+      REDIS_URL: redis://redis:6379/0
+      CELERY_ALWAYS_EAGER: "false"
+      S3_ENDPOINT: http://minio:9000
+      S3_BUCKET: fleetiq-uploads
+      S3_ACCESS_KEY: ${MINIO_ROOT_USER:-fleetiq}
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-fleetiq123}
+      UPLOAD_DIR: /app/var/uploads
+    volumes: ["fleetiq_uploads:/app/var/uploads"]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+  web:
+    build: ./frontend
+    ports: ["8080:80"]
+    depends_on: [api]
+volumes:
+  fleetiq_pg:
+  fleetiq_uploads:
+  fleetiq_minio:

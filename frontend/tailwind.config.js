@@ -1,0 +1,1 @@
+export default { content: ['./index.html', './src/**/*.{ts,tsx}'], theme: { extend: { colors: { ink: '#0B0B14', brand: '#0000FF', accent: '#2a35ff', canvas: '#F6F7FF', slate: '#9098A6' }, boxShadow: { soft: '0 16px 48px rgba(11,11,20,.07)' } } }, plugins: [] }
