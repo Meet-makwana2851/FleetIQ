@@ -53,7 +53,7 @@ export function DemandPage({ dateQuery, role }: { dateQuery: string; role: strin
               >
                 <small>{d.day}</small>
                 <b>{d.trips}</b>
-                {role !== 'viewer' && d.revenue_inr > 0 ? <span>₹{Math.round(d.revenue_inr / 1000)}k</span> : null}
+                {role !== 'viewer' && d.revenue_inr > 0 ? <span>₹{(d.revenue_inr / 100000).toFixed(2)}L</span> : null}
               </div>
             )
           })}
