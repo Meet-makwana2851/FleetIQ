@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     s3_access_key: str | None = None
     s3_secret_key: str | None = None
     max_upload_mb: int = 25
+    rate_limit_enabled: bool = True
     cors_origins: str = "http://localhost:5173"
 
 

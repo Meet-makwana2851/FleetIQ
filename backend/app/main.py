@@ -9,12 +9,13 @@ import re
 import csv
 from io import StringIO
 import secrets
+import time
 import zipfile
 import pandas as pd
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from fastapi.responses import JSONResponse, StreamingResponse
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.accounting import detect_zoho_books_csv
@@ -30,7 +31,9 @@ from app.forecasting import generate_forecasts
 from app.master_service import compute_master_alerts
 from app.models import AuditEvent, BookingRequest, Capability, Company, ExpenseRecord, FactVehicleDaily, FuelTransaction, ImportApproval, ImportBatch, IntelligenceRecommendation, Invitation, MaintenanceRecord, MarketCorridorFlow, MarketDataSource, MasterCustomer, MasterDriver, MasterVehicle, Membership, MlPrediction, OptimizationRun, PasswordResetToken, ProcessingJob, SourceRow, TenantSetting, TripRecord, User, UserSession, ENTITY_TABLES
 from app.normalization import DATE_FIELDS, NUMERIC_FIELDS, UNIT_FACTORS, normalize_date, normalize_numeric
+from app.observability import log_request, metrics_collector
 from app.optimization import allocate_vehicles_to_bookings, answer_advisor_question, calculate_freight_quote, generate_recommendations, match_backhaul_loads
+from app.rate_limit import rate_limiter
 from app.source_schema import ENTITY_FIELDS, ENTITY_FIELD_SETS, ENTITY_FOREIGN_KEYS, ENTITY_KEYS, ENTITY_IMPORT_ORDER, ENTITY_DATE_FIELDS, ENTITY_DATETIME_FIELDS, ENTITY_NUMERIC_FIELDS, ENTITY_BOOLEAN_FIELDS
 from app.schemas import AdvisorIn, ApprovalIn, BookingIn, DriverUpdateIn, InviteAcceptIn, InviteIn, LoginIn, MappingIn, PasswordResetConfirmIn, PasswordResetRequestIn, QuoteIn, RefreshIn, RegisterIn, RoleUpdateIn, RowCorrectionIn, TenantOut, TenantSettingIn, TokenOut, VehicleUpdateIn
 from app.security import create_access_token, decode_access_token, hash_password, verify_password
@@ -49,6 +52,40 @@ app = FastAPI(title="FleetIQ API", version="0.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=[x.strip() for x in settings.cors_origins.split(",")], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 
+@app.middleware("http")
+async def observability_and_rate_limit(request: Request, call_next):
+    request_id = request.headers.get("X-Request-ID") or str(uuid4())
+    client_ip = request.client.host if request.client else "unknown"
+    path = request.url.path
+    started = time.perf_counter()
+
+    remaining_header: str | None = None
+    if settings.rate_limit_enabled and request.method != "OPTIONS" and not path.startswith("/health"):
+        is_auth = path in {"/auth/login", "/auth/register", "/auth/password-reset/request"}
+        bucket = f"{'auth' if is_auth else 'api'}:{client_ip}"
+        limit = 20 if is_auth else 300
+        allowed, remaining, retry_after = rate_limiter.check(bucket, limit=limit, window_seconds=60)
+        if not allowed:
+            duration_ms = (time.perf_counter() - started) * 1000
+            metrics_collector.record(429, duration_ms)
+            log_request(request_id, request.method, path, 429, duration_ms, client_ip)
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "Rate limit exceeded; please retry shortly"},
+                headers={"Retry-After": str(retry_after), "X-Request-ID": request_id},
+            )
+        remaining_header = str(remaining)
+
+    response = await call_next(request)
+    duration_ms = (time.perf_counter() - started) * 1000
+    response.headers["X-Request-ID"] = request_id
+    if remaining_header is not None:
+        response.headers["X-RateLimit-Remaining"] = remaining_header
+    metrics_collector.record(response.status_code, duration_ms)
+    log_request(request_id, request.method, path, response.status_code, duration_ms, client_ip)
+    return response
+
+
 def audit(db: Session, actor: Actor, event_type: str, subject_id: str | None, details: dict | None = None):
     db.add(AuditEvent(tenant_id=actor.tenant_id, actor_user_id=actor.user.id, event_type=event_type, subject_id=subject_id, details=details or {}))
 
@@ -56,6 +93,20 @@ def audit(db: Session, actor: Actor, event_type: str, subject_id: str | None, de
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/health/ready")
+def health_ready(db: Session = Depends(get_db)):
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception as exc:
+        raise HTTPException(503, "Database unavailable") from exc
+    return {"status": "ready", "database": "connected", "storage": "s3" if settings.s3_endpoint else "local"}
+
+
+@app.get("/metrics")
+def metrics():
+    return metrics_collector.snapshot()
 
 
 def _issue_tokens(db: Session, user_id: UUID, response: Response) -> dict:
@@ -1402,3 +1453,5 @@ def list_market_corridors(actor: Actor = Depends(current_actor), db: Session = D
             for f in flows
         ],
     }
+#Email: demo.clone@fleetiq.in
+#Password: CloneDemo@2026Secure!
