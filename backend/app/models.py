@@ -191,6 +191,10 @@ class MasterVehicle(Base):
     capacity_kg: Mapped[object | None] = mapped_column(Numeric(14, 2))
     last_service_date: Mapped[date | None] = mapped_column(Date)
     last_service_odometer_km: Mapped[object | None] = mapped_column(Numeric(16, 3))
+    insurance_expiry: Mapped[date | None] = mapped_column(Date)
+    fitness_expiry: Mapped[date | None] = mapped_column(Date)
+    permit_expiry: Mapped[date | None] = mapped_column(Date)
+    puc_expiry: Mapped[date | None] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="active")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, nullable=False)
 
@@ -327,6 +331,7 @@ class TenantSetting(Base):
     retention_errors_days: Mapped[int] = mapped_column(Integer, nullable=False, default=180)
     retention_predictions_days: Mapped[int] = mapped_column(Integer, nullable=False, default=365)
     retention_audit_days: Mapped[int] = mapped_column(Integer, nullable=False, default=730)
+    fixed_cost_per_idle_day_inr: Mapped[object] = mapped_column(Numeric(14, 2), nullable=False, default=0)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc, nullable=False)
 
 

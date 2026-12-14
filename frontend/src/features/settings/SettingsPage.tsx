@@ -25,6 +25,7 @@ export function SettingsPage({ role }: { role: string }) {
           retention_errors_days: Number(f.get('retention_errors_days')),
           retention_predictions_days: Number(f.get('retention_predictions_days')),
           retention_audit_days: Number(f.get('retention_audit_days')),
+          fixed_cost_per_idle_day_inr: Number(f.get('fixed_cost_per_idle_day_inr') || 0),
         }),
       })
       await qc.invalidateQueries({ queryKey: ['tenant-settings', api.tenant] })
@@ -75,6 +76,7 @@ export function SettingsPage({ role }: { role: string }) {
                 <label>Error reports retention (days)<input type="number" min="30" name="retention_errors_days" defaultValue={settings.retention_errors_days} disabled={!isAdmin} /></label>
                 <label>Predictions retention (days)<input type="number" min="30" name="retention_predictions_days" defaultValue={settings.retention_predictions_days} disabled={!isAdmin} /></label>
                 <label>Audit log retention (days)<input type="number" min="90" name="retention_audit_days" defaultValue={settings.retention_audit_days} disabled={!isAdmin} /></label>
+                <label>Fixed cost per idle day (₹)<input type="number" min="0" step="100" name="fixed_cost_per_idle_day_inr" defaultValue={settings.fixed_cost_per_idle_day_inr ?? 0} disabled={!isAdmin} /></label>
               </div>
               <div className="row-actions">
                 {!settings.email_verified && <button type="button" className="secondary" disabled={busy} onClick={() => void verifyEmail()}><ShieldCheck size={15} /> Verify my email</button>}

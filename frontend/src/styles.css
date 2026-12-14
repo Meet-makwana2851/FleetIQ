@@ -48,3 +48,11 @@
 .date-filter{display:flex;align-items:center;gap:6px}
 .date-filter input{border:1px solid #E4E7EF;border-radius:7px;padding:5px 8px;font-size:10px;background:#F6F7FF;color:#0B0B14}
 .date-filter span{color:#9098A6;font-size:11px}
+
+.heatmap-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:8px;margin-top:14px}
+.heatmap-cell{border:1px solid var(--border);border-radius:10px;padding:8px 6px;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:12px}
+.heatmap-cell small{opacity:.75;font-size:10px}
+.heatmap-cell b{font-size:15px}
+.heatmap-cell span{font-size:10px;opacity:.85}
+.bar-track{height:6px;background:var(--bg-soft);border-radius:999px;overflow:hidden;margin-top:6px}
+.bar-fill{height:100%;background:var(--accent);border-radius:999px}

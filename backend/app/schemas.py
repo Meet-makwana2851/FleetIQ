@@ -89,6 +89,10 @@ class VehicleUpdateIn(BaseModel):
     capacity_kg: float | None = Field(default=None, gt=0, le=200000)
     status: str | None = Field(default=None, pattern="^(active|maintenance|inactive)$")
     last_service_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    insurance_expiry: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    fitness_expiry: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    permit_expiry: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    puc_expiry: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
 class DriverUpdateIn(BaseModel):
@@ -106,6 +110,14 @@ class TenantSettingIn(BaseModel):
     retention_errors_days: int | None = Field(default=None, ge=30, le=3650)
     retention_predictions_days: int | None = Field(default=None, ge=30, le=3650)
     retention_audit_days: int | None = Field(default=None, ge=90, le=3650)
+    fixed_cost_per_idle_day_inr: float | None = Field(default=None, ge=0, le=1000000)
+
+
+class WhatIfIn(BaseModel):
+    action: str = Field(pattern="^(add_trucks|drop_lane)$")
+    truck_count: int = Field(default=1, ge=1, le=100)
+    lane_origin: str | None = Field(default=None, max_length=200)
+    lane_destination: str | None = Field(default=None, max_length=200)
 
 
 class PasswordResetRequestIn(BaseModel):

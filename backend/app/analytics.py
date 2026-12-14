@@ -312,3 +312,287 @@ def summarize_drivers(trip_rows, include_revenue: bool = True) -> dict:
 
     drivers.sort(key=lambda d: (-d["trips"], d["driver_id"]))
     return {"driver_count": len(drivers), "omitted_rows": omitted, "drivers": drivers}
+
+
+def _median_decimal(values: list[Decimal]) -> Decimal:
+    if not values:
+        return Decimal("0")
+    s = sorted(values)
+    n = len(s)
+    mid = n // 2
+    if n % 2 == 1:
+        return s[mid]
+    return (s[mid - 1] + s[mid]) / Decimal("2")
+
+
+def analyze_profitability_and_diagnostics(
+    trip_rows,
+    fuel_rows,
+    expense_rows,
+    maint_rows,
+    fact_rows,
+    vehicles,
+    fixed_cost_per_idle_day: Decimal = Decimal("0"),
+    include_financial: bool = True,
+) -> dict:
+    """Compute cost-per-km breakdown, lane/vehicle/shipper profitability, idle cost/patterns, and anomalies."""
+    from collections import defaultdict
+    from datetime import timedelta
+
+    def _norm_reg(reg: str | None) -> str:
+        return (reg or "").replace("-", "").replace(" ", "").upper()
+
+    def _field_sum(rows, field: str) -> Decimal:
+        return decimal_sum(record_value(r, field) for r in rows) or Decimal("0")
+
+    total_distance = _field_sum(trip_rows, "distance_km")
+    fuel_spend = _field_sum(fuel_rows, "amount_inr")
+    listed_expenses = _field_sum(expense_rows, "amount_inr")
+    maint_cost = _field_sum(maint_rows, "amount_inr")
+    total_cost = fuel_spend + listed_expenses + maint_cost
+    total_revenue = _field_sum(trip_rows, "revenue_inr")
+
+    cost_per_km = None
+    if include_financial and total_distance > 0:
+        cost_per_km = {
+            "total_distance_km": float(total_distance),
+            "total_cost_inr": float(total_cost.quantize(Decimal("0.01"))),
+            "cost_per_km_inr": float((total_cost / total_distance).quantize(Decimal("0.01"))),
+            "fuel_per_km_inr": float((fuel_spend / total_distance).quantize(Decimal("0.01"))),
+            "expenses_per_km_inr": float((listed_expenses / total_distance).quantize(Decimal("0.01"))),
+            "maintenance_per_km_inr": float((maint_cost / total_distance).quantize(Decimal("0.01"))),
+        }
+
+    # Vehicle-level cost & revenue attribution
+    veh_fuel = defaultdict(Decimal)
+    for f in fuel_rows:
+        vr = _norm_reg(record_value(f, "vehicle_id"))
+        amt = record_value(f, "amount_inr")
+        if vr and amt is not None:
+            veh_fuel[vr] += Decimal(str(amt))
+
+    veh_exp = defaultdict(Decimal)
+    trip_exp = defaultdict(Decimal)
+    for e in expense_rows:
+        amt = record_value(e, "amount_inr")
+        if amt is None:
+            continue
+        val = Decimal(str(amt))
+        tid = record_value(e, "trip_id")
+        vr = _norm_reg(record_value(e, "vehicle_id"))
+        if tid:
+            trip_exp[str(tid).strip()] += val
+        if vr:
+            veh_exp[vr] += val
+
+    veh_maint = defaultdict(Decimal)
+    for m in maint_rows:
+        vr = _norm_reg(record_value(m, "vehicle_id"))
+        amt = record_value(m, "amount_inr")
+        if vr and amt is not None:
+            veh_maint[vr] += Decimal(str(amt))
+
+    # Fleet average cost/km fallback for trips/lanes without direct trip_id expense mapping
+    fleet_cost_per_km = (total_cost / total_distance) if total_distance > 0 else Decimal("0")
+
+    veh_stats = defaultdict(lambda: {"trips": 0, "distance_km": Decimal("0"), "revenue_inr": Decimal("0")})
+    lane_stats = defaultdict(lambda: {"trips": 0, "distance_km": Decimal("0"), "revenue_inr": Decimal("0"), "direct_exp_inr": Decimal("0")})
+    shipper_stats = defaultdict(lambda: {"trips": 0, "distance_km": Decimal("0"), "revenue_inr": Decimal("0"), "direct_exp_inr": Decimal("0")})
+
+    for t in trip_rows:
+        dist = Decimal(str(record_value(t, "distance_km") or 0))
+        rev = Decimal(str(record_value(t, "revenue_inr") or 0))
+        vr = _norm_reg(record_value(t, "vehicle_id"))
+        origin = str(record_value(t, "origin") or "Unknown").strip()
+        dest = str(record_value(t, "destination") or "Unknown").strip()
+        lane = f"{origin} -> {dest}"
+        shipper = str(record_value(t, "customer_name") or record_value(t, "customer_id") or "Unspecified").strip()
+        tid = str(record_value(t, "trip_id") or "").strip()
+        d_exp = trip_exp.get(tid, Decimal("0"))
+
+        if vr:
+            veh_stats[vr]["trips"] += 1
+            veh_stats[vr]["distance_km"] += dist
+            veh_stats[vr]["revenue_inr"] += rev
+        lane_stats[lane]["trips"] += 1
+        lane_stats[lane]["distance_km"] += dist
+        lane_stats[lane]["revenue_inr"] += rev
+        lane_stats[lane]["direct_exp_inr"] += d_exp
+
+        shipper_stats[shipper]["trips"] += 1
+        shipper_stats[shipper]["distance_km"] += dist
+        shipper_stats[shipper]["revenue_inr"] += rev
+        shipper_stats[shipper]["direct_exp_inr"] += d_exp
+
+    vehicle_profitability = []
+    lane_profitability = []
+    shipper_profitability = []
+    if include_financial:
+        for vr, s in veh_stats.items():
+            cost = veh_fuel[vr] + veh_exp[vr] + veh_maint[vr]
+            profit = s["revenue_inr"] - cost
+            vehicle_profitability.append(
+                {
+                    "vehicle_reg": vr,
+                    "trips": s["trips"],
+                    "distance_km": float(s["distance_km"]),
+                    "revenue_inr": float(s["revenue_inr"].quantize(Decimal("0.01"))),
+                    "recorded_cost_inr": float(cost.quantize(Decimal("0.01"))),
+                    "profit_inr": float(profit.quantize(Decimal("0.01"))),
+                    "loss_making": profit < 0,
+                }
+            )
+        vehicle_profitability.sort(key=lambda x: x["profit_inr"])
+
+        for lane, s in lane_stats.items():
+            est_cost = s["direct_exp_inr"] if s["direct_exp_inr"] > 0 else (s["distance_km"] * fleet_cost_per_km)
+            profit = s["revenue_inr"] - est_cost
+            lane_profitability.append(
+                {
+                    "lane": lane,
+                    "trips": s["trips"],
+                    "distance_km": float(s["distance_km"]),
+                    "revenue_inr": float(s["revenue_inr"].quantize(Decimal("0.01"))),
+                    "estimated_cost_inr": float(est_cost.quantize(Decimal("0.01"))),
+                    "profit_inr": float(profit.quantize(Decimal("0.01"))),
+                    "loss_making": profit < 0,
+                }
+            )
+        lane_profitability.sort(key=lambda x: x["profit_inr"])
+
+        for shipper, s in shipper_stats.items():
+            est_cost = s["direct_exp_inr"] if s["direct_exp_inr"] > 0 else (s["distance_km"] * fleet_cost_per_km)
+            profit = s["revenue_inr"] - est_cost
+            shipper_profitability.append(
+                {
+                    "shipper": shipper,
+                    "trips": s["trips"],
+                    "distance_km": float(s["distance_km"]),
+                    "revenue_inr": float(s["revenue_inr"].quantize(Decimal("0.01"))),
+                    "estimated_cost_inr": float(est_cost.quantize(Decimal("0.01"))),
+                    "profit_inr": float(profit.quantize(Decimal("0.01"))),
+                    "loss_making": profit < 0,
+                }
+            )
+        shipper_profitability.sort(key=lambda x: x["profit_inr"])
+
+    # Idle cost & idle pattern detection
+    idle_days_total = sum(1 for f in fact_rows if getattr(f, "status", None) == "idle")
+    occupied_days_total = sum(1 for f in fact_rows if getattr(f, "status", None) == "occupied")
+    maint_days_total = sum(1 for f in fact_rows if getattr(f, "status", None) == "maintenance")
+    idle_cost_inr = float((Decimal(idle_days_total) * fixed_cost_per_idle_day).quantize(Decimal("0.01"))) if include_financial else None
+
+    # Pattern detection: consecutive idle stretches after a trip destination
+    trips_by_veh_date: dict[str, dict] = defaultdict(dict)
+    for t in trip_rows:
+        td = getattr(t, "trip_date", None)
+        vr = _norm_reg(getattr(t, "vehicle_id", None))
+        dest = getattr(t, "destination", None)
+        if td and vr and dest:
+            trips_by_veh_date[vr][td] = str(dest).strip()
+
+    facts_by_veh = defaultdict(list)
+    for f in fact_rows:
+        facts_by_veh[_norm_reg(f.vehicle_reg)].append(f)
+
+    dest_idle_stretches: dict[tuple[str, str], list[int]] = defaultdict(list)
+    for vr, flist in facts_by_veh.items():
+        flist.sort(key=lambda x: x.fact_date)
+        i = 0
+        while i < len(flist):
+            if flist[i].status == "idle":
+                start_d = flist[i].fact_date
+                j = i
+                while j < len(flist) and flist[j].status == "idle":
+                    j += 1
+                stretch_len = j - i
+                if stretch_len >= 2:
+                    # Look up to 2 days back for a preceding trip destination
+                    for back in range(1, 3):
+                        prev_d = start_d - timedelta(days=back)
+                        if prev_d in trips_by_veh_date[vr]:
+                            dest_idle_stretches[(vr, trips_by_veh_date[vr][prev_d])].append(stretch_len)
+                            break
+                i = j
+            else:
+                i += 1
+
+    idle_patterns = []
+    for (vr, dest), stretches in dest_idle_stretches.items():
+        avg_idle = round(sum(stretches) / len(stretches), 1)
+        idle_patterns.append(
+            {
+                "vehicle_reg": vr,
+                "after_destination": dest,
+                "occurrences": len(stretches),
+                "avg_idle_days": avg_idle,
+                "summary": f"{vr} averaged {avg_idle} idle days after trips to {dest} ({len(stretches)} occurrence{'s' if len(stretches) != 1 else ''}).",
+            }
+        )
+    idle_patterns.sort(key=lambda x: (-x["occurrences"], -x["avg_idle_days"]))
+
+    # Abnormal expense / fuel anomalies (> 2x median)
+    anomalies = []
+    if include_financial:
+        exp_amounts = [Decimal(str(record_value(e, "amount_inr"))) for e in expense_rows if record_value(e, "amount_inr") is not None]
+        if len(exp_amounts) >= 4:
+            med_exp = _median_decimal(exp_amounts)
+            if med_exp > 0:
+                threshold = med_exp * Decimal("2")
+                for e in expense_rows:
+                    amt = record_value(e, "amount_inr")
+                    if amt is not None and Decimal(str(amt)) > threshold:
+                        anomalies.append(
+                            {
+                                "type": "abnormal_expense",
+                                "subject": str(record_value(e, "vehicle_id") or record_value(e, "expense_id") or "Expense"),
+                                "category": str(record_value(e, "category") or "Expense"),
+                                "amount_inr": float(Decimal(str(amt)).quantize(Decimal("0.01"))),
+                                "median_inr": float(med_exp.quantize(Decimal("0.01"))),
+                                "message": f"Expense of ₹{Decimal(str(amt)):,.0f} ({record_value(e, 'category') or 'General'}) exceeds 2x fleet median (₹{med_exp:,.0f}).",
+                            }
+                        )
+
+        fuel_amounts = [Decimal(str(record_value(f, "amount_inr"))) for f in fuel_rows if record_value(f, "amount_inr") is not None]
+        if len(fuel_amounts) >= 4:
+            med_fuel = _median_decimal(fuel_amounts)
+            if med_fuel > 0:
+                threshold = med_fuel * Decimal("2")
+                for f in fuel_rows:
+                    amt = record_value(f, "amount_inr")
+                    if amt is not None and Decimal(str(amt)) > threshold:
+                        anomalies.append(
+                            {
+                                "type": "abnormal_fuel_spend",
+                                "subject": str(record_value(f, "vehicle_id") or record_value(f, "fuel_id") or "Fuel"),
+                                "category": "Fuel",
+                                "amount_inr": float(Decimal(str(amt)).quantize(Decimal("0.01"))),
+                                "median_inr": float(med_fuel.quantize(Decimal("0.01"))),
+                                "message": f"Fuel fill of ₹{Decimal(str(amt)):,.0f} on {record_value(f, 'vehicle_id') or 'vehicle'} exceeds 2x median (₹{med_fuel:,.0f}).",
+                            }
+                        )
+    anomalies.sort(key=lambda x: x["amount_inr"], reverse=True)
+
+    return {
+        "cost_per_km": cost_per_km,
+        "idle_summary": {
+            "idle_days": idle_days_total,
+            "occupied_days": occupied_days_total,
+            "maintenance_days": maint_days_total,
+            "fixed_cost_per_idle_day_inr": float(fixed_cost_per_idle_day) if include_financial else None,
+            "estimated_idle_cost_inr": idle_cost_inr,
+            "note": None if fixed_cost_per_idle_day > 0 else "Configure fixed_cost_per_idle_day_inr in Settings to quantify rupee idle cost.",
+        },
+        "idle_patterns": idle_patterns[:15],
+        "vehicle_profitability": vehicle_profitability,
+        "lane_profitability": lane_profitability,
+        "shipper_profitability": shipper_profitability,
+        "loss_making_summary": {
+            "vehicles": sum(1 for v in vehicle_profitability if v["loss_making"]),
+            "lanes": sum(1 for l in lane_profitability if l["loss_making"]),
+            "shippers": sum(1 for s in shipper_profitability if s["loss_making"]),
+        }
+        if include_financial
+        else None,
+        "anomalies": anomalies[:20],
+    }

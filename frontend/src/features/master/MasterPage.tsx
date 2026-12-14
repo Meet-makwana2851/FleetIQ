@@ -47,15 +47,22 @@ export function MasterPage({ role }: { role: string }) {
       <div className="panel" style={{ marginBottom: 20 }}>
         <div className="panel-head"><div><h3>Master vehicles</h3><span>{vehicles.length} normalized vehicle(s)</span></div></div>
         <div className="fleet-table" style={{ marginTop: 14 }}>
-          <div className="fleet-head"><span>REGISTRATION</span><span>TYPE</span><span>CAPACITY (KG)</span><span>LAST SERVICE</span><span>STATUS</span><span /><span /></div>
+          <div className="fleet-head"><span>REGISTRATION</span><span>TYPE</span><span>CAPACITY (KG)</span><span>LAST SERVICE</span><span>INSURANCE</span><span>FITNESS</span><span>PERMIT / PUC</span><span>STATUS</span></div>
           {vehicles.map((v: any) => (
             <div className="fleet-row" key={v.id}>
               <b>{v.registration_number}</b>
               {canEdit ? <input className="inline-input" defaultValue={v.vehicle_type || ''} placeholder="e.g. 32ft MXL" onBlur={e => { if (e.target.value !== (v.vehicle_type || '')) void updateVehicle(v.id, { vehicle_type: e.target.value }) }} /> : <span>{v.vehicle_type || '—'}</span>}
               {canEdit ? <input className="inline-input" type="number" defaultValue={v.capacity_kg || ''} placeholder="15000" onBlur={e => { if (e.target.value && e.target.value !== String(v.capacity_kg || '')) void updateVehicle(v.id, { capacity_kg: Number(e.target.value) }) }} /> : <span>{v.capacity_kg || '—'}</span>}
               {canEdit ? <input className="inline-input" type="date" defaultValue={v.last_service_date || ''} onBlur={e => { if (e.target.value && e.target.value !== (v.last_service_date || '')) void updateVehicle(v.id, { last_service_date: e.target.value }) }} /> : <span>{v.last_service_date || '—'}</span>}
+              {canEdit ? <input className="inline-input" type="date" title="Insurance expiry" defaultValue={v.insurance_expiry || ''} onBlur={e => { if (e.target.value && e.target.value !== (v.insurance_expiry || '')) void updateVehicle(v.id, { insurance_expiry: e.target.value }) }} /> : <span>{v.insurance_expiry || '—'}</span>}
+              {canEdit ? <input className="inline-input" type="date" title="Fitness expiry" defaultValue={v.fitness_expiry || ''} onBlur={e => { if (e.target.value && e.target.value !== (v.fitness_expiry || '')) void updateVehicle(v.id, { fitness_expiry: e.target.value }) }} /> : <span>{v.fitness_expiry || '—'}</span>}
+              {canEdit ? (
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <input className="inline-input" type="date" title="Permit expiry" defaultValue={v.permit_expiry || ''} onBlur={e => { if (e.target.value && e.target.value !== (v.permit_expiry || '')) void updateVehicle(v.id, { permit_expiry: e.target.value }) }} />
+                  <input className="inline-input" type="date" title="PUC expiry" defaultValue={v.puc_expiry || ''} onBlur={e => { if (e.target.value && e.target.value !== (v.puc_expiry || '')) void updateVehicle(v.id, { puc_expiry: e.target.value }) }} />
+                </div>
+              ) : <span>{v.permit_expiry || '—'} / {v.puc_expiry || '—'}</span>}
               {canEdit ? <select value={v.status} disabled={busy} onChange={e => void updateVehicle(v.id, { status: e.target.value })}><option value="active">active</option><option value="maintenance">maintenance</option><option value="inactive">inactive</option></select> : <span className="capitalize">{v.status}</span>}
-              <span /><span />
             </div>
           ))}
         </div>

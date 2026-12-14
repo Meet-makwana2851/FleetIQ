@@ -45,6 +45,25 @@ def compute_master_alerts(vehicles, drivers, facts, maints, today: date | None =
             )
 
     soon = ref_day + timedelta(days=30)
+    for v in vehicles:
+        for field, label in (
+            ("insurance_expiry", "Insurance"),
+            ("fitness_expiry", "Fitness certificate"),
+            ("permit_expiry", "Permit"),
+            ("puc_expiry", "PUC"),
+        ):
+            exp = getattr(v, field, None)
+            if exp is not None and exp <= soon:
+                expired = exp < ref_day
+                alerts.append(
+                    {
+                        "alert_type": f"vehicle_{field}",
+                        "severity": "high" if expired else "medium",
+                        "subject": v.registration_number,
+                        "message": f"{v.registration_number} {label} {'expired on' if expired else 'expires on'} {exp}.",
+                    }
+                )
+
     for d in drivers:
         exp = getattr(d, "license_expiry", None)
         if exp is not None and exp <= soon:

@@ -13,6 +13,7 @@ import { TeamSecurityPage } from './features/team/TeamSecurityPage'
 import { ModulePage } from './features/modules/ModulePage'
 import { SettingsPage } from './features/settings/SettingsPage'
 import { MarketPage } from './features/market/MarketPage'
+import { DemandPage } from './features/demand/DemandPage'
 
 function App() {
   const qc = useQueryClient()
@@ -100,7 +101,7 @@ function App() {
     { name: 'Overview', icon: LayoutDashboard },
     { name: 'Data centre', icon: Boxes },
     { name: 'Data readiness', icon: ShieldCheck },
-    ...(overview?.metrics.length ? [{ name: 'AI Insights', icon: Sparkles }] : []),
+    ...(overview?.metrics.length ? [{ name: 'Demand & Traffic', icon: Activity }, { name: 'AI Insights', icon: Sparkles }] : []),
     ...moduleDefinitions
       .filter(([key, , metricKeys]) => capabilities.some(c => c.key === key && (c.status === 'available' || c.status === 'partial')) && (overview?.metrics.some(m => metricKeys.includes(m.key)) ?? false))
       .map(([, name]) => ({ name, icon: name === 'Fuel' ? Fuel : name === 'Maintenance' ? Wrench : name === 'Delivery' ? BusFront : name === 'Safety' ? ShieldCheck : name === 'Fleet' ? Boxes : name === 'Drivers' || name === 'Customers' ? Users : name === 'Routes' || name === 'Trips' ? Route : BarChart3 })),
@@ -139,13 +140,14 @@ function App() {
           {page === 'Overview' ? <OverviewPage overview={overview || null} imports={imports} loading={!overview} onUpload={() => document.getElementById('quick-upload')?.click()} onData={() => setPage('Data centre')} busy={busy} /> : null}
           {page === 'Data centre' ? <DataPage imports={imports} onUpload={upload} busy={busy} onMap={async (batch: any, dataset: string, column_map: any, units: any) => { setBusy(true); try { await api.request(`/imports/${batch.id}/map`, { method: 'POST', body: JSON.stringify({ dataset_type: dataset, column_map, units }) }); await invalidateWorkspace() } catch (e: any) { setError(e.message) } finally { setBusy(false) } }} /> : null}
           {page === 'Data readiness' ? <DataReadinessPage capabilities={capabilities} imports={imports} onData={() => setPage('Data centre')} /> : null}
+          {page === 'Demand & Traffic' ? <DemandPage dateQuery={dateQuery} role={company.role} /> : null}
           {page === 'AI Insights' ? <InsightsPage role={company.role} /> : null}
           {page === 'Master & Alerts' ? <MasterPage role={company.role} /> : null}
           {page === 'Market Intel' ? <MarketPage role={company.role} /> : null}
           {page === 'Reports' ? <ReportsPage role={company.role} metrics={overview?.metrics || []} dateQuery={dateQuery} /> : null}
           {page === 'Team & Security' ? <TeamSecurityPage role={company.role} /> : null}
           {page === 'Settings' ? <SettingsPage role={company.role} /> : null}
-          {!['Overview', 'Data centre', 'Data readiness', 'AI Insights', 'Master & Alerts', 'Market Intel', 'Reports', 'Team & Security', 'Settings'].includes(page) ? <ModulePage page={page} capabilities={capabilities} metrics={overview?.metrics || []} dateQuery={dateQuery} /> : null}
+          {!['Overview', 'Data centre', 'Data readiness', 'Demand & Traffic', 'AI Insights', 'Master & Alerts', 'Market Intel', 'Reports', 'Team & Security', 'Settings'].includes(page) ? <ModulePage page={page} capabilities={capabilities} metrics={overview?.metrics || []} dateQuery={dateQuery} /> : null}
         </div>
         <input id="quick-upload" className="hidden" type="file" accept=".csv,.xlsx,.xls,.pdf,.png,.jpg,.jpeg,.xml" onChange={e => e.target.files?.[0] && upload(e.target.files[0])} />
       </main>

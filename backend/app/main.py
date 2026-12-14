@@ -19,15 +19,16 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.accounting import detect_zoho_books_csv
-from app.analytics import compute_fuel_cost_per_litre, compute_fuel_efficiency, decimal_sum, monthly_series, record_value, summarize_customers, summarize_drivers, summarize_maintenance, summarize_routes
+from app.analytics import analyze_profitability_and_diagnostics, compute_fuel_cost_per_litre, compute_fuel_efficiency, decimal_sum, monthly_series, record_value, summarize_customers, summarize_drivers, summarize_maintenance, summarize_routes
 from app.capabilities import calculate_capabilities
+from app.demand_patterns import analyze_demand_patterns
 from app.source_analytics import source_capabilities, source_overview
 from app.config import settings
 from app.db import Base, engine, get_db, set_tenant_context, set_user_context
 from app.dependencies import Actor, bearer, current_actor, require_roles
 from app.extraction import normalize_indian_vehicle_reg, validate_document_signature
 from app.fleet_facts import summarize_fleet_utilization, sync_master_and_facts
-from app.forecasting import generate_forecasts
+from app.forecasting import generate_forecasts, simulate_what_if
 from app.master_service import compute_master_alerts
 from app.models import AuditEvent, BookingRequest, Capability, Company, ExpenseRecord, FactVehicleDaily, FuelTransaction, ImportApproval, ImportBatch, IntelligenceRecommendation, Invitation, MaintenanceRecord, MarketCorridorFlow, MarketDataSource, MasterCustomer, MasterDriver, MasterVehicle, Membership, MlPrediction, OptimizationRun, PasswordResetToken, ProcessingJob, SourceRow, TenantSetting, TripRecord, User, UserSession, ENTITY_TABLES
 from app.normalization import DATE_FIELDS, NUMERIC_FIELDS, UNIT_FACTORS, normalize_date, normalize_numeric
@@ -35,7 +36,7 @@ from app.observability import log_request, metrics_collector
 from app.optimization import allocate_vehicles_to_bookings, answer_advisor_question, calculate_freight_quote, generate_recommendations, match_backhaul_loads
 from app.rate_limit import rate_limiter
 from app.source_schema import ENTITY_FIELDS, ENTITY_FIELD_SETS, ENTITY_FOREIGN_KEYS, ENTITY_KEYS, ENTITY_IMPORT_ORDER, ENTITY_DATE_FIELDS, ENTITY_DATETIME_FIELDS, ENTITY_NUMERIC_FIELDS, ENTITY_BOOLEAN_FIELDS
-from app.schemas import AdvisorIn, ApprovalIn, BookingIn, DriverUpdateIn, InviteAcceptIn, InviteIn, LoginIn, MappingIn, PasswordResetConfirmIn, PasswordResetRequestIn, QuoteIn, RefreshIn, RegisterIn, RoleUpdateIn, RowCorrectionIn, TenantOut, TenantSettingIn, TokenOut, VehicleUpdateIn
+from app.schemas import AdvisorIn, ApprovalIn, BookingIn, DriverUpdateIn, InviteAcceptIn, InviteIn, LoginIn, MappingIn, PasswordResetConfirmIn, PasswordResetRequestIn, QuoteIn, RefreshIn, RegisterIn, RoleUpdateIn, RowCorrectionIn, TenantOut, TenantSettingIn, TokenOut, VehicleUpdateIn, WhatIfIn
 from app.security import create_access_token, decode_access_token, hash_password, verify_password
 from app.storage import delete_upload_bytes, read_upload_bytes, save_upload_bytes
 from app.worker import process_upload_task
@@ -1132,6 +1133,65 @@ def analytics_forecasts(actor: Actor = Depends(current_actor), db: Session = Dep
     return generate_forecasts(trips, expenses, facts, include_financial=actor.role != "viewer")
 
 
+@app.get("/analytics/demand-patterns")
+def analytics_demand_patterns(
+    start_date: date | None = None,
+    end_date: date | None = None,
+    actor: Actor = Depends(current_actor),
+    db: Session = Depends(get_db),
+):
+    trips, _, _, _, _ = _load_canonical_sets(db, actor.tenant_id)
+    trips = _filter_by_date(trips, "trip_date", start_date, end_date)
+    vehicles = list(db.scalars(select(MasterVehicle).where(MasterVehicle.tenant_id == actor.tenant_id)))
+    return analyze_demand_patterns(trips, vehicles, include_revenue=actor.role != "viewer")
+
+
+@app.get("/analytics/diagnostics")
+def analytics_diagnostics(
+    start_date: date | None = None,
+    end_date: date | None = None,
+    actor: Actor = Depends(current_actor),
+    db: Session = Depends(get_db),
+):
+    trips, fuels, expenses, maints, facts = _load_canonical_sets(db, actor.tenant_id)
+    trips = _filter_by_date(trips, "trip_date", start_date, end_date)
+    fuels = _filter_by_date(fuels, "fuel_date", start_date, end_date)
+    expenses = _filter_by_date(expenses, "expense_date", start_date, end_date)
+    maints = _filter_by_date(maints, "maintenance_date", start_date, end_date)
+    facts = _filter_by_date(facts, "fact_date", start_date, end_date)
+    vehicles = list(db.scalars(select(MasterVehicle).where(MasterVehicle.tenant_id == actor.tenant_id)))
+    setting = db.scalar(select(TenantSetting).where(TenantSetting.tenant_id == actor.tenant_id))
+    fixed_idle = Decimal(str(setting.fixed_cost_per_idle_day_inr)) if setting and setting.fixed_cost_per_idle_day_inr is not None else Decimal("0")
+    return analyze_profitability_and_diagnostics(
+        trips,
+        fuels,
+        expenses,
+        maints,
+        facts,
+        vehicles,
+        fixed_cost_per_idle_day=fixed_idle,
+        include_financial=actor.role != "viewer",
+    )
+
+
+@app.post("/analytics/what-if")
+def analytics_what_if(
+    payload: WhatIfIn,
+    actor: Actor = Depends(require_roles("owner", "admin", "manager", "analyst")),
+    db: Session = Depends(get_db),
+):
+    trips, _, expenses, _, _ = _load_canonical_sets(db, actor.tenant_id)
+    return simulate_what_if(
+        trips,
+        expenses,
+        action=payload.action,
+        truck_count=payload.truck_count,
+        lane_origin=payload.lane_origin,
+        lane_destination=payload.lane_destination,
+        include_financial=actor.role != "viewer",
+    )
+
+
 @app.get("/intelligence/recommendations")
 def intelligence_recommendations(actor: Actor = Depends(current_actor), db: Session = Depends(get_db)):
     trips, fuels, _, maints, facts = _load_canonical_sets(db, actor.tenant_id)
@@ -1258,6 +1318,10 @@ def list_master_vehicles(actor: Actor = Depends(current_actor), db: Session = De
             "vehicle_type": v.vehicle_type,
             "capacity_kg": str(v.capacity_kg) if v.capacity_kg is not None else None,
             "last_service_date": str(v.last_service_date) if v.last_service_date else None,
+            "insurance_expiry": str(v.insurance_expiry) if v.insurance_expiry else None,
+            "fitness_expiry": str(v.fitness_expiry) if v.fitness_expiry else None,
+            "permit_expiry": str(v.permit_expiry) if v.permit_expiry else None,
+            "puc_expiry": str(v.puc_expiry) if v.puc_expiry else None,
             "status": v.status,
         }
         for v in rows
@@ -1275,8 +1339,10 @@ def update_master_vehicle(vehicle_id: UUID, payload: VehicleUpdateIn, actor: Act
         v.capacity_kg = Decimal(str(payload.capacity_kg))
     if payload.status is not None:
         v.status = payload.status
-    if payload.last_service_date is not None:
-        v.last_service_date = date.fromisoformat(payload.last_service_date)
+    for dfield in ("last_service_date", "insurance_expiry", "fitness_expiry", "permit_expiry", "puc_expiry"):
+        dval = getattr(payload, dfield)
+        if dval is not None:
+            setattr(v, dfield, date.fromisoformat(dval))
     audit(db, actor, "master.vehicle_updated", str(v.id), {"registration_number": v.registration_number})
     db.commit()
     return {"id": str(v.id), "registration_number": v.registration_number, "status": v.status}
@@ -1384,6 +1450,7 @@ def get_tenant_settings(actor: Actor = Depends(current_actor), db: Session = Dep
         "retention_errors_days": s.retention_errors_days,
         "retention_predictions_days": s.retention_predictions_days,
         "retention_audit_days": s.retention_audit_days,
+        "fixed_cost_per_idle_day_inr": float(s.fixed_cost_per_idle_day_inr) if s.fixed_cost_per_idle_day_inr is not None else 0.0,
         "email_verified": actor.user.email_verified,
     }
 
@@ -1398,6 +1465,8 @@ def update_tenant_settings(payload: TenantSettingIn, actor: Actor = Depends(requ
         val = getattr(payload, field)
         if val is not None:
             setattr(s, field, val)
+    if payload.fixed_cost_per_idle_day_inr is not None:
+        s.fixed_cost_per_idle_day_inr = Decimal(str(payload.fixed_cost_per_idle_day_inr))
     audit(db, actor, "settings.updated", str(actor.tenant_id), payload.model_dump(exclude_none=True))
     db.commit()
     return {"status": "updated", "timezone": s.timezone, "currency": s.currency}
