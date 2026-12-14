@@ -85,7 +85,7 @@ function App() {
   const capabilities = overview?.capabilities || []
   const moduleDefinitions: [string, string, string[]][] = [
     ['trip_analytics', 'Trips', ['total_trips', 'total_distance_km', 'total_distance_miles', 'fuel_efficiency_km_per_l', 'average_trip_mpg', 'fleet_fuel_efficiency_mpg']],
-    ['fuel_analytics', 'Fuel', ['fuel_litres', 'fuel_purchased_gallons', 'fuel_purchase_cost_source_units']],
+    ['fuel_analytics', 'Fuel', ['fuel_litres', 'fuel_spend_inr', 'fuel_cost_per_litre_inr', 'fuel_efficiency_km_per_l', 'fuel_purchased_gallons', 'fuel_purchase_cost_source_units']],
     ['maintenance_analytics', 'Maintenance', ['maintenance_events', 'maintenance_cost_inr', 'maintenance_cost_source_units', 'maintenance_downtime_hours']],
     ['delivery_performance', 'Delivery', ['on_time_delivery_rate', 'average_detention_minutes']],
     ['safety_analytics', 'Safety', ['safety_incidents', 'preventable_incident_rate', 'incident_claim_amount_source_units']],
@@ -93,7 +93,7 @@ function App() {
     ['driver_performance', 'Drivers', ['driver_count', 'driver_month_summaries', 'driver_average_mpg', 'driver_on_time_rate_source']],
     ['customer_analytics', 'Customers', ['customer_count']],
     ['route_analytics', 'Routes', ['route_count', 'average_route_distance_miles', 'average_route_transit_days']],
-    ['financial_contribution', 'Finance', ['load_revenue_source_units', 'fuel_purchase_cost_source_units', 'maintenance_cost_source_units', 'revenue_inr', 'listed_expenses_inr', 'contribution_after_listed_costs_inr']],
+    ['financial_contribution', 'Finance', ['load_revenue_source_units', 'fuel_purchase_cost_source_units', 'maintenance_cost_source_units', 'revenue_inr', 'listed_expenses_inr', 'contribution_after_listed_costs_inr', 'net_profit_after_recorded_costs_inr']],
   ]
 
   const nav = [

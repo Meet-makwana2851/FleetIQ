@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 from uuid import uuid4
 
-from app.analytics import compute_fuel_efficiency, summarize_customers, summarize_drivers, summarize_maintenance, summarize_routes
+from app.analytics import compute_fuel_cost_per_litre, compute_fuel_efficiency, summarize_customers, summarize_drivers, summarize_maintenance, summarize_routes
 from app.capabilities import calculate_capabilities
 
 
@@ -167,3 +167,16 @@ def test_summarize_customers_and_drivers_with_viewer_redaction():
     assert drv["omitted_rows"] == 1
     assert drv["drivers"][0]["avg_distance_km"] == "200.0"
     assert drv["drivers"][0]["vehicles_driven"] == 2
+
+
+def test_compute_fuel_cost_per_litre():
+    fuel = [
+        SimpleNamespace(litres="100", amount_inr="9500"),
+        SimpleNamespace(litres="50", amount_inr="4850"),
+        SimpleNamespace(litres="40", amount_inr=None),
+    ]
+    res = compute_fuel_cost_per_litre(fuel)
+    assert res is not None
+    assert res["total_fuel_spend_inr"] == "14350.00"
+    assert res["cost_per_litre_inr"] == "95.67"
+    assert res["matched_rows"] == 2

@@ -19,7 +19,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.accounting import detect_zoho_books_csv
-from app.analytics import compute_fuel_efficiency, decimal_sum, monthly_series, record_value, summarize_customers, summarize_drivers, summarize_maintenance, summarize_routes
+from app.analytics import compute_fuel_cost_per_litre, compute_fuel_efficiency, decimal_sum, monthly_series, record_value, summarize_customers, summarize_drivers, summarize_maintenance, summarize_routes
 from app.capabilities import calculate_capabilities
 from app.source_analytics import source_capabilities, source_overview
 from app.config import settings
@@ -1016,15 +1016,21 @@ def analytics_overview(start_date: date | None = None, end_date: date | None = N
     if fuel is not None and caps["fuel_analytics"]["status"] in {"available", "partial"}:
         fuel_limit = caps["fuel_analytics"]["reason"] if caps["fuel_analytics"]["status"] == "partial" else None
         data["metrics"].append({"key": "fuel_litres", "value": str(fuel), "unit": "L", "definition": "Sum of mapped fuel transaction litres", "source": "Mapped fuel import rows", "limitation": fuel_limit})
+    fuel_price_info = compute_fuel_cost_per_litre(fuel_rows) if actor.role != "viewer" and caps["fuel_analytics"]["status"] in {"available", "partial"} else None
+    if fuel_price_info is not None:
+        data["metrics"].append({"key": "fuel_spend_inr", "value": fuel_price_info["total_fuel_spend_inr"], "unit": "INR", "definition": "Sum of mapped fuel purchase amounts", "source": "Mapped fuel import rows"})
+        data["metrics"].append({"key": "fuel_cost_per_litre_inr", "value": fuel_price_info["cost_per_litre_inr"], "unit": "INR/L", "definition": "Weighted average fuel cost per litre", "source": "Mapped fuel import rows"})
     eff = compute_fuel_efficiency(trip_rows, fuel_rows) if caps.get("fuel_efficiency", {}).get("status") in {"available", "partial"} else None
     if eff is not None:
         eff_limit = caps["fuel_efficiency"]["reason"] if caps["fuel_efficiency"]["status"] == "partial" else None
         data["metrics"].append({"key": "fuel_efficiency_km_per_l", "value": eff["km_per_litre"], "unit": "km/L", "definition": "Reconciled trip distance divided by reconciled fuel litres", "source": "Reconciled trip and fuel rows", "limitation": eff_limit})
+    maint_cost_total = Decimal("0")
     if caps.get("maintenance_analytics", {}).get("status") in {"available", "partial"}:
         maint_summary = summarize_maintenance(maintenance_rows, include_cost=actor.role != "viewer")
         maint_limit = caps["maintenance_analytics"]["reason"] if caps["maintenance_analytics"]["status"] == "partial" else None
         data["metrics"].append({"key": "maintenance_events", "value": maint_summary["events"], "unit": "events", "definition": "Count of valid imported maintenance records", "source": "Mapped maintenance import rows", "limitation": maint_limit})
         if actor.role != "viewer" and maint_summary["total_cost_inr"] is not None:
+            maint_cost_total = Decimal(maint_summary["total_cost_inr"])
             data["metrics"].append({"key": "maintenance_cost_inr", "value": maint_summary["total_cost_inr"], "unit": "INR", "definition": "Sum of mapped maintenance costs", "source": "Mapped maintenance import rows", "limitation": maint_limit})
     if caps.get("fleet_utilization", {}).get("status") in {"available", "partial"}:
         facts = _filter_by_date(list(db.scalars(select(FactVehicleDaily).where(FactVehicleDaily.tenant_id == actor.tenant_id))), "fact_date", start_date, end_date)
@@ -1036,6 +1042,10 @@ def analytics_overview(start_date: date | None = None, end_date: date | None = N
     costs = decimal_sum(record_value(r, "amount_inr") for r in expense_rows)
     if actor.role != "viewer" and costs is not None and financial_status in {"available", "partial"}:
         data["metrics"].append({"key": "listed_expenses_inr", "value": str(costs), "unit": "INR", "definition": "Sum of explicitly mapped expense amounts", "source": "Mapped expense import rows", "limitation": "Only listed expense rows; does not represent complete operating cost or net profit."})
+    if actor.role != "viewer" and financial_status == "available" and trip_revenue is not None and expense_cost is not None:
+        fuel_spend = Decimal(fuel_price_info["total_fuel_spend_inr"]) if fuel_price_info is not None else Decimal("0")
+        net_profit = (trip_revenue - expense_cost - fuel_spend - maint_cost_total).quantize(Decimal("0.01"))
+        data["metrics"].append({"key": "net_profit_after_recorded_costs_inr", "value": str(net_profit), "unit": "INR", "definition": "Trip revenue minus listed trip expenses, fuel spend, and maintenance costs", "source": "Mapped trip, expense, fuel, and maintenance rows", "limitation": "Excludes unrecorded fixed overheads; assumes fuel and maintenance are not duplicated in listed expenses."})
     return data
 
 

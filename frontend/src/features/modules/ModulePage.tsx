@@ -9,7 +9,7 @@ export function ModulePage({ page, capabilities, metrics, dateQuery }: { page: s
 
   const keys: Record<string, string[]> = {
     Trips: ['total_trips', 'total_distance_miles', 'total_distance_km', 'fuel_efficiency_km_per_l', 'average_trip_mpg', 'fleet_fuel_efficiency_mpg', 'trip_fuel_gallons'],
-    Fuel: ['fuel_litres', 'fuel_purchased_gallons', 'fuel_purchase_cost_source_units', 'fuel_cost_per_gallon_source_units'],
+    Fuel: ['fuel_litres', 'fuel_spend_inr', 'fuel_cost_per_litre_inr', 'fuel_efficiency_km_per_l', 'fuel_purchased_gallons', 'fuel_purchase_cost_source_units', 'fuel_cost_per_gallon_source_units'],
     Maintenance: ['maintenance_events', 'maintenance_cost_inr', 'maintenance_cost_source_units', 'maintenance_downtime_hours'],
     Delivery: ['on_time_delivery_rate', 'average_detention_minutes'],
     Safety: ['safety_incidents', 'preventable_incident_rate', 'incident_claim_amount_source_units'],
@@ -17,7 +17,7 @@ export function ModulePage({ page, capabilities, metrics, dateQuery }: { page: s
     Drivers: ['driver_count', 'driver_month_summaries', 'driver_average_mpg', 'driver_on_time_rate_source'],
     Customers: ['customer_count'],
     Routes: ['route_count', 'average_route_distance_miles', 'average_route_transit_days'],
-    Finance: ['load_revenue_source_units', 'fuel_purchase_cost_source_units', 'maintenance_cost_source_units', 'revenue_inr', 'listed_expenses_inr', 'contribution_after_listed_costs_inr'],
+    Finance: ['load_revenue_source_units', 'fuel_purchase_cost_source_units', 'maintenance_cost_source_units', 'revenue_inr', 'listed_expenses_inr', 'fuel_spend_inr', 'maintenance_cost_inr', 'contribution_after_listed_costs_inr', 'net_profit_after_recorded_costs_inr'],
   }
   const metricKeys = keys[page] || []
   const shown = metrics.filter(m => metricKeys.includes(m.key))

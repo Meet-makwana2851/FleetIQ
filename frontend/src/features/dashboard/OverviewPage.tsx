@@ -23,8 +23,8 @@ export function OverviewPage({ overview, imports, loading, onUpload, onData, bus
   const capabilities = overview?.capabilities || []
   const trends = overview?.trends || {}
   const limits = overview?.trend_limitations || {}
-  const headlineKeys = ['total_trips', 'total_distance_miles', 'total_distance_km', 'load_revenue_source_units', 'revenue_inr', 'fuel_purchased_gallons', 'fuel_litres', 'on_time_delivery_rate', 'maintenance_cost_source_units', 'safety_incidents', 'average_trip_mpg']
-  const headlineMetrics = metrics.filter(metric => headlineKeys.includes(metric.key)).slice(0, 8)
+  const headlineKeys = ['total_trips', 'total_distance_miles', 'total_distance_km', 'load_revenue_source_units', 'revenue_inr', 'net_profit_after_recorded_costs_inr', 'fuel_purchased_gallons', 'fuel_litres', 'fuel_cost_per_litre_inr', 'fuel_efficiency_km_per_l', 'on_time_delivery_rate', 'maintenance_cost_source_units', 'maintenance_cost_inr', 'safety_incidents', 'average_trip_mpg']
+  const headlineMetrics = metrics.filter(metric => headlineKeys.includes(metric.key)).slice(0, 12)
   const overviewMetrics = headlineMetrics.length ? headlineMetrics : metrics.slice(0, 8)
   return (
     <>

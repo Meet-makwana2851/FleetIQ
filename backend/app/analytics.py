@@ -178,6 +178,35 @@ def compute_fuel_efficiency(trip_rows, fuel_rows) -> dict | None:
     }
 
 
+def compute_fuel_cost_per_litre(fuel_rows) -> dict | None:
+    """Compute weighted average fuel cost per litre over rows with both amount_inr and litres."""
+    total_cost = Decimal("0")
+    total_litres = Decimal("0")
+    matched = 0
+    for row in fuel_rows:
+        amt = record_value(row, "amount_inr")
+        litres = record_value(row, "litres")
+        if amt is None or litres is None:
+            continue
+        try:
+            a = Decimal(str(amt))
+            l = Decimal(str(litres))
+        except InvalidOperation:
+            continue
+        if l <= 0:
+            continue
+        total_cost += a
+        total_litres += l
+        matched += 1
+    if matched == 0 or total_litres <= 0:
+        return None
+    return {
+        "cost_per_litre_inr": str((total_cost / total_litres).quantize(Decimal("0.01"))),
+        "total_fuel_spend_inr": str(total_cost.quantize(Decimal("0.01"))),
+        "matched_rows": matched,
+    }
+
+
 def summarize_customers(trip_rows, include_revenue: bool = True) -> dict:
     """Aggregate canonical trip records by customer_id."""
     buckets: dict[str, dict] = {}
