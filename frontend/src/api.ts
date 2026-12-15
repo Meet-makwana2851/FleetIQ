@@ -1,4 +1,4 @@
-const BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+const BASE = import.meta.env.VITE_API_URL || `http://${window.location.hostname}:8000`
 export type Company = { id: string; name: string; role: string }
 export type Capability = { key: string; status: 'available'|'partial'|'unavailable'|'blocked'; reason: string; records: number }
 export type Metric = { key: string; value: string|number; unit: string; definition: string; source: string; limitation?: string }
