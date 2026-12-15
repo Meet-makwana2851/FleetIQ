@@ -168,7 +168,7 @@ def generate_forecasts(trip_rows, expense_rows, fact_rows, include_financial: bo
         origin = getattr(t, "origin", None) or "Unknown"
         dest = getattr(t, "destination", None) or "Unknown"
         lane_monthly[f"{origin} -> {dest}"][ym] += 1
-        shipper = getattr(t, "customer_name", None) or "Unspecified"
+        shipper = getattr(t, "customer_name", None) or getattr(t, "customer_id", None) or "Unspecified"
         shipper_dates[shipper].append(t.trip_date)
 
     lane_forecasts = []

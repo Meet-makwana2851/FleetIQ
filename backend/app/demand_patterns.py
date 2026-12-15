@@ -78,7 +78,7 @@ def analyze_demand_patterns(trip_rows, vehicles, include_revenue: bool = True) -
         else:
             lane_recent[lane] += 1
 
-        shipper = getattr(t, "customer_name", None) or "Unspecified"
+        shipper = getattr(t, "customer_name", None) or getattr(t, "customer_id", None) or "Unspecified"
         shipper_all[shipper].append(t)
         shipper_months[shipper].add(d.strftime("%Y-%m"))
         if d <= midpoint:
