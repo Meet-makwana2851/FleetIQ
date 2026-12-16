@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from http.cookies import SimpleCookie
 from uuid import uuid4
 from fastapi import Response
 from starlette.requests import Request
@@ -6,7 +6,6 @@ import pytest
 
 from app.main import _issue_tokens, refresh_tokens
 from app.models import UserSession
-from app.schemas import RefreshIn
 
 
 class _FakeQuerySession:
@@ -35,25 +34,40 @@ class _FakeQuerySession:
         return [s for s in self.sessions if s.revoked_at is None]
 
 
+def _extract_refresh_cookie(resp: Response) -> str:
+    set_cookie = resp.headers.get("set-cookie", "")
+    cookie = SimpleCookie()
+    cookie.load(set_cookie)
+    assert "fleetiq_refresh" in cookie
+    assert "httponly" in set_cookie.lower()
+    return cookie["fleetiq_refresh"].value
+
+
+def _req_with_cookie(token: str) -> Request:
+    return Request({"type": "http", "headers": [(b"cookie", f"fleetiq_refresh={token}".encode())]})
+
+
 def test_refresh_token_rotation_and_reuse_detection():
     user = type("U", (), {"id": uuid4(), "is_active": True})()
     db = _FakeQuerySession(user)
-    req = Request({"type": "http", "headers": []})
     resp = Response()
 
     issued = _issue_tokens(db, user.id, resp)
-    old_refresh = issued["refresh_token"]
+    assert "refresh_token" not in issued
+    old_refresh = _extract_refresh_cookie(resp)
     assert old_refresh
     assert len(db.sessions) == 1
 
-    rotated = refresh_tokens(req, Response(), RefreshIn(refresh_token=old_refresh), db)
-    new_refresh = rotated["refresh_token"]
+    rot_resp = Response()
+    rotated = refresh_tokens(_req_with_cookie(old_refresh), rot_resp, db)
+    assert "refresh_token" not in rotated
+    new_refresh = _extract_refresh_cookie(rot_resp)
     assert new_refresh != old_refresh
     assert db.sessions[0].revoked_at is not None
     assert db.sessions[1].revoked_at is None
 
     # Reusing the old rotated token revokes all active sessions for the user
     with pytest.raises(Exception) as exc_info:
-        refresh_tokens(req, Response(), RefreshIn(refresh_token=old_refresh), db)
+        refresh_tokens(_req_with_cookie(old_refresh), Response(), db)
     assert "reuse" in str(exc_info.value).lower()
     assert db.sessions[1].revoked_at is not None

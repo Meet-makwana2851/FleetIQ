@@ -6,3 +6,6 @@ __pycache__/
 var/
 node_modules/
 dist/
+
+fleetiq_before_migration_repair.sql
+backend/migrations/versions_backup/

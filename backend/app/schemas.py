@@ -127,3 +127,7 @@ class PasswordResetRequestIn(BaseModel):
 class PasswordResetConfirmIn(BaseModel):
     token: str = Field(min_length=16, max_length=200)
     new_password: str = Field(min_length=12, max_length=200)
+
+
+class EmailVerifyConfirmIn(BaseModel):
+    token: str = Field(min_length=16, max_length=500)

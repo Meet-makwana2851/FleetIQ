@@ -37,14 +37,14 @@ def assess_data_sufficiency(trip_rows) -> dict:
             "eligible": True,
             "observed_months": months,
             "total_trips": total_trips,
-            "reason": f"Using Level 2 exponential smoothing ({months} observed months; 18+ months unlock LightGBM)",
+            "reason": f"Using Level 2 exponential smoothing ({months} observed months; 18+ months unlock trend-damped smoothing)",
         }
     return {
-        "tier": "level_3_ml",
+        "tier": "level_3_damped_trend",
         "eligible": True,
         "observed_months": months,
         "total_trips": total_trips,
-        "reason": f"Eligible for Level 3 ML forecasting ({months} observed months)",
+        "reason": f"Using Level 3 trend-damped statistical smoothing ({months} observed months; gradient-boosted ML is not enabled in this build)",
     }
 
 
@@ -64,10 +64,17 @@ def _forecast_series(series: list[dict], tier: str) -> dict | None:
         smoothed = values[0]
         for v in values[1:]:
             smoothed = alpha * v + (Decimal("1") - alpha) * smoothed
-        pred = smoothed.quantize(Decimal("0.01"))
+        if tier == "level_3_damped_trend" and len(values) >= 6:
+            recent_avg = sum(values[-3:]) / Decimal("3")
+            prior_avg = sum(values[-6:-3]) / Decimal("3")
+            damped_slope = (recent_avg - prior_avg) / Decimal("6")
+            pred = max(Decimal("0"), smoothed + damped_slope).quantize(Decimal("0.01"))
+            method = "Trend-damped exponential smoothing (statistical)"
+        else:
+            pred = smoothed.quantize(Decimal("0.01"))
+            method = "Exponential smoothing (alpha=0.5)"
         diffs = [abs(v - pred) for v in values[-6:]]
         spread = (sum(diffs) / Decimal(len(diffs))) if diffs else Decimal("0")
-        method = "Exponential smoothing (alpha=0.5)"
 
     lower = max(Decimal("0"), (pred - spread)).quantize(Decimal("0.01"))
     upper = (pred + spread).quantize(Decimal("0.01"))
@@ -152,6 +159,7 @@ def generate_forecasts(trip_rows, expense_rows, fact_rows, include_financial: bo
                         "occupied_days": v["occupied_days"],
                         "idle_share_pct": idle_share,
                         "risk_level": "high" if idle_share >= 50.0 else "medium",
+                        "basis": "Historical occupied vs idle day share (rule-based)",
                     }
                 )
 
@@ -213,6 +221,7 @@ def generate_forecasts(trip_rows, expense_rows, fact_rows, include_financial: bo
                     "recent_half_trips": recent,
                     "frequency_change_pct": drop_pct,
                     "risk_level": risk,
+                    "basis": "Heuristic recency and trip-frequency delta",
                 }
             )
         risk_rank = {"high": 0, "medium": 1, "low": 2}

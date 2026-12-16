@@ -105,7 +105,7 @@ def extract_image_document(content: bytes) -> dict:
     try:
         img = Image.open(BytesIO(content))
         width, height = img.size
-    except UnidentifiedImageError as exc:
+    except (UnidentifiedImageError, OSError, SyntaxError) as exc:
         raise ValueError("Uploaded image file is unreadable or corrupted") from exc
 
     extracted_text = ""

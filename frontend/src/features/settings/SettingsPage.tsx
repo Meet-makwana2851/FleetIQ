@@ -9,7 +9,7 @@ export function SettingsPage({ role }: { role: string }) {
   const { data: settings } = useQuery({ queryKey: ['tenant-settings', api.tenant], queryFn: () => api.request<any>('/settings') })
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
-  const [resetToken, setResetToken] = useState('')
+  const [verifyToken, setVerifyToken] = useState('')
 
   const saveSettings = async (e: any) => {
     e.preventDefault()
@@ -34,18 +34,32 @@ export function SettingsPage({ role }: { role: string }) {
   }
 
   const verifyEmail = async () => {
-    setBusy(true)
-    try { await api.request('/auth/verify-email', { method: 'POST' }); await qc.invalidateQueries({ queryKey: ['tenant-settings', api.tenant] }) } finally { setBusy(false) }
+    setBusy(true); setMsg('')
+    try {
+      const res = await api.request<any>('/auth/verify-email/request', { method: 'POST' })
+      setMsg(res.message || 'Verification instructions issued.')
+    } catch (err: any) { setMsg(err.message) } finally { setBusy(false) }
+  }
+
+  const confirmVerifyEmail = async (e: any) => {
+    e.preventDefault()
+    setBusy(true); setMsg('')
+    try {
+      await api.request('/auth/verify-email/confirm', { method: 'POST', body: JSON.stringify({ token: verifyToken }) })
+      setVerifyToken('')
+      await qc.invalidateQueries({ queryKey: ['tenant-settings', api.tenant] })
+      setMsg('Email verified.')
+    } catch (err: any) { setMsg(err.message) } finally { setBusy(false) }
   }
 
   const requestReset = async (e: any) => {
     e.preventDefault()
     const f = new FormData(e.currentTarget)
-    setBusy(true)
+    setBusy(true); setMsg('')
     try {
       const res = await api.request<any>('/auth/password-reset/request', { method: 'POST', body: JSON.stringify({ email: String(f.get('email')) }) })
-      if (res.reset_token) setResetToken(res.reset_token)
-    } finally { setBusy(false) }
+      setMsg(res.message || 'If an account exists, reset instructions have been issued.')
+    } catch (err: any) { setMsg(err.message) } finally { setBusy(false) }
   }
 
   const confirmReset = async (e: any) => {
@@ -54,7 +68,6 @@ export function SettingsPage({ role }: { role: string }) {
     setBusy(true); setMsg('')
     try {
       await api.request('/auth/password-reset/confirm', { method: 'POST', body: JSON.stringify({ token: String(f.get('token')), new_password: String(f.get('new_password')) }) })
-      setResetToken('')
       setMsg('Password updated. Active sessions revoked.')
       e.currentTarget.reset()
     } catch (err: any) { setMsg(err.message) } finally { setBusy(false) }
@@ -79,16 +92,21 @@ export function SettingsPage({ role }: { role: string }) {
                 <label>Fixed cost per idle day (₹)<input type="number" min="0" step="100" name="fixed_cost_per_idle_day_inr" defaultValue={settings.fixed_cost_per_idle_day_inr ?? 0} disabled={!isAdmin} /></label>
               </div>
               <div className="row-actions">
-                {!settings.email_verified && <button type="button" className="secondary" disabled={busy} onClick={() => void verifyEmail()}><ShieldCheck size={15} /> Verify my email</button>}
+                {!settings.email_verified && <button type="button" className="secondary" disabled={busy} onClick={() => void verifyEmail()}><ShieldCheck size={15} /> Send verification email</button>}
                 {isAdmin && <button className="primary" disabled={busy}><Check size={15} /> Save settings</button>}
               </div>
+            </form>
+          )}
+          {settings && !settings.email_verified && (
+            <form className="advisor-form" onSubmit={e => void confirmVerifyEmail(e)} style={{ marginTop: 12 }}>
+              <input required value={verifyToken} onChange={e => setVerifyToken(e.target.value)} placeholder="Paste email verification token…" />
+              <button className="secondary" disabled={busy}>Confirm email</button>
             </form>
           )}
         </div>
         <div className="panel">
           <div className="panel-head"><div><h3>Password reset</h3><span>Issues a 60-minute single-use reset token</span></div></div>
-          <form className="advisor-form" onSubmit={e => void requestReset(e)}><input required type="email" name="email" placeholder="Account email for reset token…" /><button className="secondary" disabled={busy}>Request token</button></form>
-          {resetToken && <div className="advisor-answer"><p>Reset token (valid 60m):</p><small style={{ wordBreak: 'break-all' }}>{resetToken}</small></div>}
+          <form className="advisor-form" onSubmit={e => void requestReset(e)}><input required type="email" name="email" placeholder="Account email for reset token…" /><button className="secondary" disabled={busy}>Request reset</button></form>
           <form className="quote-form" onSubmit={e => void confirmReset(e)} style={{ marginTop: 16 }}>
             <div className="quote-grid"><label>Reset token<input required name="token" placeholder="Paste reset token" /></label><label>New password<input required type="password" minLength={12} name="new_password" placeholder="At least 12 characters" /></label></div>
             <button className="primary" disabled={busy}>Confirm password reset</button>

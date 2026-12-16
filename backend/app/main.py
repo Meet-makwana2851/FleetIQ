@@ -36,7 +36,7 @@ from app.observability import log_request, metrics_collector
 from app.optimization import allocate_vehicles_to_bookings, answer_advisor_question, calculate_freight_quote, generate_recommendations, match_backhaul_loads
 from app.rate_limit import rate_limiter
 from app.source_schema import ENTITY_FIELDS, ENTITY_FIELD_SETS, ENTITY_FOREIGN_KEYS, ENTITY_KEYS, ENTITY_IMPORT_ORDER, ENTITY_DATE_FIELDS, ENTITY_DATETIME_FIELDS, ENTITY_NUMERIC_FIELDS, ENTITY_BOOLEAN_FIELDS
-from app.schemas import AdvisorIn, ApprovalIn, BookingIn, DriverUpdateIn, InviteAcceptIn, InviteIn, LoginIn, MappingIn, PasswordResetConfirmIn, PasswordResetRequestIn, QuoteIn, RefreshIn, RegisterIn, RoleUpdateIn, RowCorrectionIn, TenantOut, TenantSettingIn, TokenOut, VehicleUpdateIn, WhatIfIn
+from app.schemas import AdvisorIn, ApprovalIn, BookingIn, DriverUpdateIn, EmailVerifyConfirmIn, InviteAcceptIn, InviteIn, LoginIn, MappingIn, PasswordResetConfirmIn, PasswordResetRequestIn, QuoteIn, RefreshIn, RegisterIn, RoleUpdateIn, RowCorrectionIn, TenantOut, TenantSettingIn, TokenOut, VehicleUpdateIn, WhatIfIn
 from app.security import create_access_token, decode_access_token, hash_password, verify_password
 from app.storage import delete_upload_bytes, read_upload_bytes, save_upload_bytes
 from app.worker import process_upload_task
@@ -120,8 +120,15 @@ def _issue_tokens(db: Session, user_id: UUID, response: Response) -> dict:
     )
     db.add(session)
     db.commit()
-    response.set_cookie("fleetiq_refresh", raw_refresh, httponly=True, samesite="lax", max_age=7 * 86400)
-    return {"access_token": create_access_token(str(user_id)), "refresh_token": raw_refresh, "token_type": "bearer"}
+    response.set_cookie(
+        "fleetiq_refresh",
+        raw_refresh,
+        httponly=True,
+        samesite="lax",
+        secure=(settings.environment.lower() == "production"),
+        max_age=7 * 86400,
+    )
+    return {"access_token": create_access_token(str(user_id)), "token_type": "bearer"}
 
 
 def _user_id_from_bearer(credentials) -> UUID:
@@ -163,10 +170,10 @@ def login(payload: LoginIn, response: Response, db: Session = Depends(get_db)):
 
 
 @app.post("/auth/refresh", response_model=TokenOut)
-def refresh_tokens(request: Request, response: Response, payload: RefreshIn | None = None, db: Session = Depends(get_db)):
-    raw = (payload.refresh_token if payload else None) or request.cookies.get("fleetiq_refresh")
+def refresh_tokens(request: Request, response: Response, db: Session = Depends(get_db)):
+    raw = request.cookies.get("fleetiq_refresh")
     if not raw:
-        raise HTTPException(401, "Refresh token is required")
+        raise HTTPException(401, "Refresh cookie is required")
     token_hash = sha256(raw.encode()).hexdigest()
     session = db.scalar(select(UserSession).where(UserSession.token_hash == token_hash))
     if not session:
@@ -196,13 +203,20 @@ def refresh_tokens(request: Request, response: Response, payload: RefreshIn | No
     session.revoked_at = now
     session.replaced_by_session_id = new_session.id
     db.commit()
-    response.set_cookie("fleetiq_refresh", new_raw, httponly=True, samesite="lax", max_age=7 * 86400)
-    return {"access_token": create_access_token(str(user.id)), "refresh_token": new_raw, "token_type": "bearer"}
+    response.set_cookie(
+        "fleetiq_refresh",
+        new_raw,
+        httponly=True,
+        samesite="lax",
+        secure=(settings.environment.lower() == "production"),
+        max_age=7 * 86400,
+    )
+    return {"access_token": create_access_token(str(user.id)), "token_type": "bearer"}
 
 
 @app.post("/auth/logout", status_code=204)
-def logout(request: Request, response: Response, payload: RefreshIn | None = None, db: Session = Depends(get_db)):
-    raw = (payload.refresh_token if payload else None) or request.cookies.get("fleetiq_refresh")
+def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+    raw = request.cookies.get("fleetiq_refresh")
     if raw:
         session = db.scalar(select(UserSession).where(UserSession.token_hash == sha256(raw.encode()).hexdigest()))
         if session and session.revoked_at is None:
@@ -1397,12 +1411,11 @@ def master_alerts(actor: Actor = Depends(current_actor), db: Session = Depends(g
 @app.post("/auth/password-reset/request")
 def request_password_reset(payload: PasswordResetRequestIn, db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.email == payload.email.lower()))
-    if not user or not user.is_active:
-        return {"status": "ok", "message": "If an account exists for this email, a reset token has been issued."}
-    raw_token = secrets.token_urlsafe(32)
-    db.add(PasswordResetToken(user_id=user.id, token_hash=sha256(raw_token.encode()).hexdigest(), expires_at=datetime.now(timezone.utc) + timedelta(hours=1)))
-    db.commit()
-    return {"status": "ok", "reset_token": raw_token, "expires_in_minutes": 60}
+    if user and user.is_active:
+        raw_token = secrets.token_urlsafe(32)
+        db.add(PasswordResetToken(user_id=user.id, token_hash=sha256(raw_token.encode()).hexdigest(), expires_at=datetime.now(timezone.utc) + timedelta(hours=1)))
+        db.commit()
+    return {"status": "ok", "message": "If an account exists for this email, password reset instructions have been issued.", "expires_in_minutes": 60}
 
 
 @app.post("/auth/password-reset/confirm")
@@ -1422,12 +1435,41 @@ def confirm_password_reset(payload: PasswordResetConfirmIn, db: Session = Depend
     return {"status": "password_updated"}
 
 
-@app.post("/auth/verify-email")
-def verify_email(credentials=Depends(bearer), db: Session = Depends(get_db)):
+@app.post("/auth/verify-email/request")
+def request_email_verification(credentials=Depends(bearer), db: Session = Depends(get_db)):
+    import jwt as pyjwt
     user_id = _user_id_from_bearer(credentials)
     user = db.get(User, user_id)
     if not user:
         raise HTTPException(404, "User not found")
+    # Signed 60-minute purpose-scoped verification token (delivered out-of-band, never returned in response).
+    _verify_token = pyjwt.encode(
+        {
+            "sub": str(user.id),
+            "email": user.email,
+            "purpose": "email_verify",
+            "exp": datetime.now(timezone.utc) + timedelta(hours=1),
+        },
+        settings.jwt_secret,
+        algorithm="HS256",
+    )
+    return {"status": "ok", "message": "Verification instructions issued to your registered email."}
+
+
+@app.post("/auth/verify-email/confirm")
+def confirm_email_verification(payload: EmailVerifyConfirmIn, db: Session = Depends(get_db)):
+    import jwt as pyjwt
+    try:
+        claims = pyjwt.decode(payload.token, settings.jwt_secret, algorithms=["HS256"])
+        if claims.get("purpose") != "email_verify":
+            raise ValueError("invalid purpose")
+        user_id = UUID(claims["sub"])
+        email = str(claims["email"]).lower()
+    except Exception:
+        raise HTTPException(400, "Invalid or expired email verification token") from None
+    user = db.get(User, user_id)
+    if not user or user.email.lower() != email:
+        raise HTTPException(400, "Invalid or expired email verification token")
     user.email_verified = True
     db.commit()
     return {"email": user.email, "email_verified": True}

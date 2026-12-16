@@ -1,5 +1,14 @@
--- Local development only. The API connects as a non-superuser so PostgreSQL
--- row-level security policies are enforced even when the application owns tables.
+-- Local development only.
+-- fleetiq owns the schema and runs Alembic migrations.
+-- fleetiq_runtime is a non-owner, NOBYPASSRLS role used by the FastAPI/Celery runtime.
 CREATE ROLE fleetiq WITH LOGIN PASSWORD 'fleetiq' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
 GRANT ALL PRIVILEGES ON DATABASE fleetiq TO fleetiq;
 ALTER DATABASE fleetiq OWNER TO fleetiq;
+
+CREATE ROLE fleetiq_runtime WITH LOGIN PASSWORD 'fleetiq_runtime' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+GRANT CONNECT ON DATABASE fleetiq TO fleetiq_runtime;
+GRANT USAGE ON SCHEMA public TO fleetiq_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO fleetiq_runtime;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO fleetiq_runtime;
+ALTER DEFAULT PRIVILEGES FOR ROLE fleetiq IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO fleetiq_runtime;
+ALTER DEFAULT PRIVILEGES FOR ROLE fleetiq IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO fleetiq_runtime;

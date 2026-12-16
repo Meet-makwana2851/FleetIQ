@@ -28,6 +28,37 @@ def test_rls_hides_another_tenant_and_rejects_cross_tenant_insert():
             with pytest.raises(Exception):
                 db.flush()
             db.rollback()
+
+            # Verify every tenant-scoped table has RLS enabled, forced, and a tenant_isolation policy.
+            missing = db.execute(
+                text(
+                    """
+                    SELECT c.relname
+                    FROM pg_class c
+                    JOIN pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = 'public'
+                      AND c.relkind = 'r'
+                      AND EXISTS (
+                          SELECT 1 FROM information_schema.columns col
+                          WHERE col.table_schema = 'public'
+                            AND col.table_name = c.relname
+                            AND col.column_name = 'tenant_id'
+                      )
+                      AND (
+                          NOT c.relrowsecurity
+                          OR NOT c.relforcerowsecurity
+                          OR NOT EXISTS (
+                              SELECT 1 FROM pg_policies p
+                              WHERE p.schemaname = 'public'
+                                AND p.tablename = c.relname
+                                AND p.policyname = 'tenant_isolation'
+                          )
+                      )
+                    ORDER BY c.relname
+                    """
+                )
+            ).scalars().all()
+            assert missing == [], f"Tables missing forced RLS or tenant_isolation policy: {missing}"
     finally:
         with Session(engine) as db:
             for tenant_id in (tenant_a, tenant_b):

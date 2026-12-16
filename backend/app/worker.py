@@ -86,8 +86,19 @@ def process_upload_task(self, tenant_id_str: str, batch_id_str: str, job_id_str:
             db.rollback()
             set_tenant_context(db, tenant_id_str)
             failed_job = db.scalar(select(ProcessingJob).where(ProcessingJob.id == job_id, ProcessingJob.tenant_id == tenant_id))
+            can_retry = (
+                isinstance(exc, (OSError, TimeoutError, ConnectionError))
+                and not settings.celery_always_eager
+                and getattr(self.request, "retries", 0) < self.max_retries
+            )
             if failed_job:
-                failed_job.status = "failed"
+                failed_job.status = "retrying" if can_retry else "failed"
                 failed_job.error_message = str(exc)
+                if not can_retry:
+                    failed_batch = db.scalar(select(ImportBatch).where(ImportBatch.id == batch_id, ImportBatch.tenant_id == tenant_id))
+                    if failed_batch:
+                        failed_batch.status = "failed"
                 db.commit()
+            if can_retry:
+                raise self.retry(exc=exc, countdown=min(60, 2 ** (getattr(self.request, "retries", 0) + 1)))
             raise
