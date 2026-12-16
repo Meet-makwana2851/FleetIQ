@@ -364,44 +364,71 @@ def analyze_profitability_and_diagnostics(
         }
 
     # Vehicle-level cost & revenue attribution
+    trip_veh_map: dict[str, str] = {}
+    for t in trip_rows:
+        tid = str(record_value(t, "trip_id") or "").strip()
+        vr = _norm_reg(record_value(t, "vehicle_id"))
+        if tid and vr:
+            trip_veh_map[tid] = vr
+
     veh_fuel = defaultdict(Decimal)
+    veh_fuel_count = defaultdict(int)
     for f in fuel_rows:
         vr = _norm_reg(record_value(f, "vehicle_id"))
+        if not vr:
+            tid = str(record_value(f, "trip_id") or "").strip()
+            vr = trip_veh_map.get(tid, "")
         amt = record_value(f, "amount_inr")
         if vr and amt is not None:
             veh_fuel[vr] += Decimal(str(amt))
+            veh_fuel_count[vr] += 1
 
     veh_exp = defaultdict(Decimal)
+    veh_exp_count = defaultdict(int)
     trip_exp = defaultdict(Decimal)
     for e in expense_rows:
         amt = record_value(e, "amount_inr")
         if amt is None:
             continue
         val = Decimal(str(amt))
-        tid = record_value(e, "trip_id")
-        vr = _norm_reg(record_value(e, "vehicle_id"))
+        tid = str(record_value(e, "trip_id") or "").strip()
+        vr = _norm_reg(record_value(e, "vehicle_id")) or trip_veh_map.get(tid, "")
         if tid:
-            trip_exp[str(tid).strip()] += val
+            trip_exp[tid] += val
         if vr:
             veh_exp[vr] += val
+            veh_exp_count[vr] += 1
 
     veh_maint = defaultdict(Decimal)
+    veh_maint_count = defaultdict(int)
     for m in maint_rows:
         vr = _norm_reg(record_value(m, "vehicle_id"))
         amt = record_value(m, "amount_inr")
         if vr and amt is not None:
             veh_maint[vr] += Decimal(str(amt))
+            veh_maint_count[vr] += 1
 
     # Fleet average cost/km fallback for trips/lanes without direct trip_id expense mapping
     fleet_cost_per_km = (total_cost / total_distance) if total_distance > 0 else Decimal("0")
 
-    veh_stats = defaultdict(lambda: {"trips": 0, "distance_km": Decimal("0"), "revenue_inr": Decimal("0")})
+    veh_stats = defaultdict(
+        lambda: {
+            "trips": 0,
+            "eligible_rev_trips": 0,
+            "missing_rev_trips": 0,
+            "missing_dist_trips": 0,
+            "distance_km": Decimal("0"),
+            "revenue_inr": Decimal("0"),
+        }
+    )
     lane_stats = defaultdict(lambda: {"trips": 0, "distance_km": Decimal("0"), "revenue_inr": Decimal("0"), "direct_exp_inr": Decimal("0")})
     shipper_stats = defaultdict(lambda: {"trips": 0, "distance_km": Decimal("0"), "revenue_inr": Decimal("0"), "direct_exp_inr": Decimal("0")})
 
     for t in trip_rows:
-        dist = Decimal(str(record_value(t, "distance_km") or 0))
-        rev = Decimal(str(record_value(t, "revenue_inr") or 0))
+        raw_dist = record_value(t, "distance_km")
+        raw_rev = record_value(t, "revenue_inr")
+        dist = Decimal(str(raw_dist)) if raw_dist is not None else Decimal("0")
+        rev = Decimal(str(raw_rev)) if raw_rev is not None else Decimal("0")
         vr = _norm_reg(record_value(t, "vehicle_id"))
         origin = str(record_value(t, "origin") or "Unknown").strip()
         dest = str(record_value(t, "destination") or "Unknown").strip()
@@ -412,8 +439,15 @@ def analyze_profitability_and_diagnostics(
 
         if vr:
             veh_stats[vr]["trips"] += 1
-            veh_stats[vr]["distance_km"] += dist
-            veh_stats[vr]["revenue_inr"] += rev
+            if raw_rev is not None:
+                veh_stats[vr]["eligible_rev_trips"] += 1
+                veh_stats[vr]["revenue_inr"] += rev
+            else:
+                veh_stats[vr]["missing_rev_trips"] += 1
+            if raw_dist is not None:
+                veh_stats[vr]["distance_km"] += dist
+            else:
+                veh_stats[vr]["missing_dist_trips"] += 1
         lane_stats[lane]["trips"] += 1
         lane_stats[lane]["distance_km"] += dist
         lane_stats[lane]["revenue_inr"] += rev
@@ -427,19 +461,78 @@ def analyze_profitability_and_diagnostics(
     vehicle_profitability = []
     lane_profitability = []
     shipper_profitability = []
+    fixed_idle_configured = fixed_cost_per_idle_day > 0
     if include_financial:
         for vr, s in veh_stats.items():
-            cost = veh_fuel[vr] + veh_exp[vr] + veh_maint[vr]
-            profit = s["revenue_inr"] - cost
+            f_cost = veh_fuel[vr]
+            e_cost = veh_exp[vr]
+            m_cost = veh_maint[vr]
+            cost = f_cost + e_cost + m_cost
+            rev = s["revenue_inr"]
+            dist = s["distance_km"]
+            profit = rev - cost
+
+            has_fuel = veh_fuel_count[vr] > 0
+            has_exp = veh_exp_count[vr] > 0
+            has_maint = veh_maint_count[vr] > 0
+
+            notes = []
+            if s["missing_rev_trips"] > 0:
+                notes.append(f"{s['missing_rev_trips']} trip(s) missing revenue")
+            if s["missing_dist_trips"] > 0:
+                notes.append(f"{s['missing_dist_trips']} trip(s) missing distance")
+            if not has_fuel:
+                notes.append("No matched fuel records (missing data, not zero consumption)")
+            if not has_exp:
+                notes.append("No matched operational expense records")
+            if not has_maint:
+                notes.append("No matched maintenance records")
+            if not fixed_idle_configured:
+                notes.append("Fixed idle cost not configured")
+            notes.append("Profit after recorded costs excludes depreciation, insurance, financing, and taxes")
+
+            is_complete = (
+                s["missing_rev_trips"] == 0
+                and s["missing_dist_trips"] == 0
+                and has_fuel
+                and has_exp
+                and has_maint
+            )
+
             vehicle_profitability.append(
                 {
                     "vehicle_reg": vr,
                     "trips": s["trips"],
-                    "distance_km": float(s["distance_km"]),
-                    "revenue_inr": float(s["revenue_inr"].quantize(Decimal("0.01"))),
+                    "distance_km": float(dist),
+                    "revenue_inr": float(rev.quantize(Decimal("0.01"))),
+                    "fuel_cost_inr": float(f_cost.quantize(Decimal("0.01"))),
+                    "expense_cost_inr": float(e_cost.quantize(Decimal("0.01"))),
+                    "maintenance_cost_inr": float(m_cost.quantize(Decimal("0.01"))),
                     "recorded_cost_inr": float(cost.quantize(Decimal("0.01"))),
                     "profit_inr": float(profit.quantize(Decimal("0.01"))),
+                    "profit_label": "Profit after recorded costs",
+                    "cost_per_km_inr": float((cost / dist).quantize(Decimal("0.01"))) if dist > 0 else None,
+                    "profit_per_km_inr": float((profit / dist).quantize(Decimal("0.01"))) if dist > 0 else None,
+                    "profit_per_trip_inr": float((profit / Decimal(s["eligible_rev_trips"])).quantize(Decimal("0.01")))
+                    if s["eligible_rev_trips"] > 0
+                    else None,
+                    "margin_pct": round(float((profit / rev) * Decimal("100")), 1) if rev > 0 else None,
                     "loss_making": profit < 0,
+                    "data_quality": {
+                        "total_trips": s["trips"],
+                        "eligible_revenue_trips": s["eligible_rev_trips"],
+                        "missing_revenue_trips": s["missing_rev_trips"],
+                        "missing_distance_trips": s["missing_dist_trips"],
+                        "fuel_records": veh_fuel_count[vr],
+                        "expense_records": veh_exp_count[vr],
+                        "maintenance_records": veh_maint_count[vr],
+                        "has_fuel_records": has_fuel,
+                        "has_expense_records": has_exp,
+                        "has_maintenance_records": has_maint,
+                        "fixed_idle_cost_configured": fixed_idle_configured,
+                        "coverage_status": "complete" if is_complete else "partial",
+                        "notes": notes,
+                    },
                 }
             )
         vehicle_profitability.sort(key=lambda x: x["profit_inr"])

@@ -1,10 +1,12 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { BarChart3, Fuel, Route, Users, Wrench } from 'lucide-react'
 import { api, Capability, Metric } from '../../api'
 import { CapabilityRow, MetricCard } from '../../components/shared/Cards'
 
 export function ModulePage({ page, capabilities, metrics, dateQuery }: { page: string; capabilities: Capability[]; metrics: Metric[]; dateQuery: string }) {
-  const endpoint = page === 'Fleet' ? '/analytics/fleet' : page === 'Customers' ? '/analytics/customers' : page === 'Drivers' ? '/analytics/drivers' : page === 'Routes' ? '/analytics/routes' : page === 'Maintenance' ? '/analytics/maintenance' : null
+  const [vpFilter, setVpFilter] = useState<'all' | 'profitable' | 'loss' | 'incomplete'>('all')
+  const endpoint = page === 'Fleet' ? '/analytics/fleet' : page === 'Customers' ? '/analytics/customers' : page === 'Drivers' ? '/analytics/drivers' : page === 'Routes' ? '/analytics/routes' : page === 'Maintenance' ? '/analytics/maintenance' : page === 'Finance' ? '/analytics/diagnostics' : null
   const { data: detail } = useQuery({ queryKey: ['module-detail', api.tenant, page, dateQuery], queryFn: () => api.request<any>(`${endpoint!}${dateQuery}`), enabled: Boolean(endpoint) })
 
   const keys: Record<string, string[]> = {
@@ -37,6 +39,58 @@ export function ModulePage({ page, capabilities, metrics, dateQuery }: { page: s
       {page === 'Drivers' && detail?.drivers?.length ? <div className="panel fleet-panel"><div className="panel-head"><div><h3>Driver performance breakdown</h3><span>{detail.driver_count} distinct drivers · {detail.omitted_rows} rows omitted</span></div></div><div className="fleet-table"><div className="fleet-head"><span>DRIVER</span><span>TRIPS</span><span>VEHICLES</span><span>AVG DIST</span><span>DISTANCE</span><span>REVENUE</span><span /></div>{detail.drivers.map((d: any) => <div className="fleet-row" key={d.driver_id}><b>{d.driver_id}</b><span>{d.trips}</span><span>{d.vehicles_driven}</span><span>{d.avg_distance_km ? `${Number(d.avg_distance_km).toLocaleString('en-IN')} km` : '—'}</span><span>{d.total_distance_km ? `${Number(d.total_distance_km).toLocaleString('en-IN')} km` : '—'}</span><span>{d.revenue_inr ? `₹${Number(d.revenue_inr).toLocaleString('en-IN')}` : 'Restricted'}</span><span /></div>)}</div></div> : null}
       {page === 'Routes' && detail?.routes?.length ? <div className="panel fleet-panel"><div className="panel-head"><div><h3>Route corridor comparison</h3><span>{detail.route_count} distinct corridors · {detail.omitted_rows} rows omitted</span></div></div><div className="fleet-table"><div className="fleet-head"><span>CORRIDOR</span><span>TRIPS</span><span>DISTANCE</span><span>REVENUE</span><span /><span /><span /></div>{detail.routes.map((r: any) => <div className="fleet-row" key={`${r.origin}-${r.destination}`}><b>{r.origin} → {r.destination}</b><span>{r.trips}</span><span>{r.total_distance_km ? `${Number(r.total_distance_km).toLocaleString('en-IN')} km` : '—'}</span><span>{r.revenue_inr ? `₹${Number(r.revenue_inr).toLocaleString('en-IN')}` : 'Restricted'}</span><span /><span /><span /></div>)}</div></div> : null}
       {page === 'Maintenance' && detail?.by_category?.length ? <div className="panel fleet-panel"><div className="panel-head"><div><h3>Maintenance category breakdown</h3><span>{detail.events} total events{detail.total_cost_inr ? ` · ₹${Number(detail.total_cost_inr).toLocaleString('en-IN')} total` : ''}</span></div></div><div className="fleet-table"><div className="fleet-head"><span>CATEGORY</span><span>EVENTS</span><span>TOTAL COST</span><span /><span /><span /><span /></div>{detail.by_category.map((m: any) => <div className="fleet-row" key={m.category}><b>{m.category}</b><span>{m.events}</span><span>{m.total_cost_inr ? `₹${Number(m.total_cost_inr).toLocaleString('en-IN')}` : 'Restricted'}</span><span /><span /><span /><span /></div>)}</div></div> : null}
+      {page === 'Finance' && detail?.vehicle_profitability?.length ? (() => {
+        const rows: any[] = detail.vehicle_profitability
+        const filtered = rows.filter(v => {
+          if (vpFilter === 'profitable') return !v.loss_making
+          if (vpFilter === 'loss') return v.loss_making
+          if (vpFilter === 'incomplete') return v.data_quality?.coverage_status !== 'complete'
+          return true
+        })
+        return (
+          <div className="panel fleet-panel">
+            <div className="panel-head">
+              <div>
+                <h3>Vehicle profitability (profit after recorded costs)</h3>
+                <span>Revenue minus matched fuel, operational expenses, and maintenance. Excludes depreciation, insurance, financing, and taxes.</span>
+              </div>
+              <div className="row-actions">
+                {(['all', 'profitable', 'loss', 'incomplete'] as const).map(f => (
+                  <button
+                    key={f}
+                    type="button"
+                    className={`${vpFilter === f ? 'primary' : 'secondary'} small-button`}
+                    onClick={() => setVpFilter(f)}
+                  >
+                    {f === 'all' ? `All (${rows.length})` : f === 'profitable' ? 'Profitable' : f === 'loss' ? 'Loss-making' : 'Incomplete data'}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="fleet-table">
+              <div className="fleet-head">
+                <span>VEHICLE</span><span>REVENUE</span><span>FUEL</span><span>EXPENSES</span><span>MAINT</span><span>RECORDED COST</span><span>PROFIT AFTER COSTS</span><span>PROFIT / KM</span><span>MARGIN</span><span>COVERAGE</span>
+              </div>
+              {filtered.map((v: any) => (
+                <div className="fleet-row" key={v.vehicle_reg} title={(v.data_quality?.notes || []).join(' · ')}>
+                  <b>{v.vehicle_reg}</b>
+                  <span>₹{Number(v.revenue_inr).toLocaleString('en-IN')}</span>
+                  <span>{v.data_quality?.has_fuel_records ? `₹${Number(v.fuel_cost_inr).toLocaleString('en-IN')}` : 'Missing'}</span>
+                  <span>{v.data_quality?.has_expense_records ? `₹${Number(v.expense_cost_inr).toLocaleString('en-IN')}` : 'Missing'}</span>
+                  <span>{v.data_quality?.has_maintenance_records ? `₹${Number(v.maintenance_cost_inr).toLocaleString('en-IN')}` : 'Missing'}</span>
+                  <span>₹{Number(v.recorded_cost_inr).toLocaleString('en-IN')}</span>
+                  <b style={{ color: v.loss_making ? '#b91c1c' : 'inherit' }}>₹{Number(v.profit_inr).toLocaleString('en-IN')}</b>
+                  <span>{v.profit_per_km_inr !== null ? `₹${v.profit_per_km_inr}` : '—'}</span>
+                  <span>{v.margin_pct !== null ? `${v.margin_pct}%` : '—'}</span>
+                  <span className={`cap-status ${v.data_quality?.coverage_status === 'complete' ? 'available' : 'partial'}`}>
+                    {v.data_quality?.coverage_status || 'partial'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )
+      })() : null}
     </div>
   )
 }
